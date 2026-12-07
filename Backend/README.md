@@ -52,8 +52,8 @@ hPanel and put the new password in `config.local.php`.
    review seed blocks later in that file. Run
    `customer_accounts_migration.sql` once after the base tables exist, then
    `customer_order_account_migration.sql` once, followed by
-   `cod_advance_online_discount_migration.sql` and
-   `admin_commerce_migration.sql` once each. The payment migration backfills
+   `cod_advance_online_discount_migration.sql`, `admin_commerce_migration.sql`,
+   and `product_sort_order_migration.sql` once each. The payment migration backfills
    existing delivered COD orders as fully paid. The commerce migration seeds
    categories and the current 10% online discount.
    Do not re-import the full SQL dump on an existing store.
@@ -109,8 +109,9 @@ hPanel and put the new password in `config.local.php`.
    statement from `Backend/product_reviews_migration.sql`. Run
    `Backend/customer_accounts_migration.sql` once, followed by
    `Backend/customer_order_account_migration.sql`,
-   `Backend/cod_advance_online_discount_migration.sql`, and
-   `Backend/admin_commerce_migration.sql` once each. Do not execute the synthetic
+   `Backend/cod_advance_online_discount_migration.sql`,
+   `Backend/admin_commerce_migration.sql`, and
+   `Backend/product_sort_order_migration.sql` once each. Do not execute the synthetic
    test-order/review seed blocks or re-import the full SQL dump on an existing
    store.
 5. In File Manager, create `Backend/uploads/products` if it does not exist.

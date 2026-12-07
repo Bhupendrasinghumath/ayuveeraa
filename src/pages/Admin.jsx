@@ -103,6 +103,7 @@ function Admin() {
   const [imageFiles, setImageFiles] = useState([]);
   const [existingImages, setExistingImages] = useState([]);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [savingOrder, setSavingOrder] = useState('');
   const [search, setSearch] = useState('');
   const productFormRef = useRef(null);
   const productNameRef = useRef(null);
@@ -429,6 +430,61 @@ function Admin() {
       await refreshSection('products');
     } catch (requestError) {
       setError(requestError.message);
+    }
+  }
+
+  async function moveCategory(categoryIndex, direction) {
+    const nextCategories = [...categories];
+    const targetIndex = categoryIndex + direction;
+    if (targetIndex < 0 || targetIndex >= nextCategories.length || savingOrder) return;
+    [nextCategories[categoryIndex], nextCategories[targetIndex]] = [
+      nextCategories[targetIndex],
+      nextCategories[categoryIndex],
+    ];
+    setError('');
+    setNotice('');
+    setSavingOrder('categories');
+    try {
+      await adminRequest('category-order', token, {
+        method: 'PATCH',
+        body: { ids: nextCategories.map((category) => category.id) },
+      });
+      setCategories(nextCategories.map((category, index) => ({ ...category, sortOrder: index + 1 })));
+      setNotice('Category order saved.');
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSavingOrder('');
+    }
+  }
+
+  async function moveCategoryProduct(category, categoryProducts, productIndex, direction) {
+    const nextProducts = [...categoryProducts];
+    const targetIndex = productIndex + direction;
+    if (targetIndex < 0 || targetIndex >= nextProducts.length || savingOrder) return;
+    [nextProducts[productIndex], nextProducts[targetIndex]] = [
+      nextProducts[targetIndex],
+      nextProducts[productIndex],
+    ];
+    setError('');
+    setNotice('');
+    setSavingOrder(`products-${category.id}`);
+    try {
+      await adminRequest('product-order', token, {
+        method: 'PATCH',
+        body: { categoryId: category.id, ids: nextProducts.map((product) => product.id) },
+      });
+      const sortOrders = new Map(nextProducts.map((product, index) => [product.id, index + 1]));
+      setProducts((currentProducts) => currentProducts.map((product) => (
+        sortOrders.has(product.id)
+          ? { ...product, sortOrder: sortOrders.get(product.id) }
+          : product
+      )));
+      setNotice(`Product order saved for ${category.name}.`);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSavingOrder('');
     }
   }
 
@@ -766,20 +822,56 @@ function Admin() {
               <button className="mt-4 w-full rounded-xl bg-[#163c2b] py-3 text-sm font-bold text-white">Create category</button>
             </form>
             <div className="overflow-hidden rounded-2xl border border-[#e2e8de] bg-white">
-              <div className="border-b p-4"><h2 className="text-lg font-black">Product categories</h2><p className="text-sm text-gray-500">{categories.length} categories</p></div>
+              <div className="border-b p-4"><h2 className="text-lg font-black">Product categories</h2><p className="text-sm text-gray-500">{categories.length} categories · Reorder categories and their products with the arrows.</p></div>
               {categories.length === 0 && !loading && <p className="p-8 text-center text-gray-500">No categories found.</p>}
               <div className="divide-y">
-                {categories.map((category) => (
-                  <article key={category.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div>
-                      <h3 className="font-bold">{category.name}</h3>
-                      <p className="text-xs text-gray-500">/{category.slug} · {category.activeProductCount} active product{category.activeProductCount === 1 ? '' : 's'}</p>
-                    </div>
-                    <button type="button" onClick={() => toggleCategory(category)} className={`rounded-lg px-3 py-2 text-xs font-bold ${category.isActive ? 'border border-[#163c2b] text-[#163c2b]' : 'bg-[#163c2b] text-white'}`}>
-                      {category.isActive ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </article>
-                ))}
+                {categories.map((category, categoryIndex) => {
+                  const categoryProducts = products
+                    .filter((product) => product.category === category.name)
+                    .sort((first, second) => first.sortOrder - second.sortOrder || first.id - second.id);
+                  const orderIsSaving = savingOrder === `products-${category.id}`;
+                  return (
+                    <article key={category.id} className="p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="w-6 text-center text-sm font-bold text-gray-500">{categoryIndex + 1}</span>
+                          <div>
+                            <h3 className="font-bold">{category.name}</h3>
+                            <p className="text-xs text-gray-500">/{category.slug} · {category.activeProductCount} active product{category.activeProductCount === 1 ? '' : 's'}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button type="button" aria-label={`Move ${category.name} up`} disabled={categoryIndex === 0 || Boolean(savingOrder)} onClick={() => moveCategory(categoryIndex, -1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-40">↑</button>
+                          <button type="button" aria-label={`Move ${category.name} down`} disabled={categoryIndex === categories.length - 1 || Boolean(savingOrder)} onClick={() => moveCategory(categoryIndex, 1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-40">↓</button>
+                          <button type="button" onClick={() => toggleCategory(category)} className={`rounded-lg px-3 py-2 text-xs font-bold ${category.isActive ? 'border border-[#163c2b] text-[#163c2b]' : 'bg-[#163c2b] text-white'}`}>
+                            {category.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </div>
+                      </div>
+                      <details className="ml-9 mt-3">
+                        <summary className="cursor-pointer text-xs font-semibold text-[#31513e]">Manage products ({categoryProducts.length})</summary>
+                        {categoryProducts.length === 0
+                          ? <p className="mt-3 text-xs text-gray-500">No products in this category.</p>
+                          : <div className="mt-2 divide-y rounded-lg border">
+                            {categoryProducts.map((product, productIndex) => (
+                              <div key={product.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                                <span className="min-w-0 text-sm">
+                                  <span className="mr-2 text-xs font-bold text-gray-400">{productIndex + 1}.</span>
+                                  {product.name}
+                                  {!product.isActive && <span className="ml-2 text-xs text-gray-400">(inactive)</span>}
+                                </span>
+                                <span className="flex shrink-0 gap-1">
+                                  <button type="button" aria-label={`Move ${product.name} up`} disabled={productIndex === 0 || Boolean(savingOrder)} onClick={() => moveCategoryProduct(category, categoryProducts, productIndex, -1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">↑</button>
+                                  <button type="button" aria-label={`Move ${product.name} down`} disabled={productIndex === categoryProducts.length - 1 || Boolean(savingOrder)} onClick={() => moveCategoryProduct(category, categoryProducts, productIndex, 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">↓</button>
+                                </span>
+                              </div>
+                            ))}
+                          </div>}
+                        {orderIsSaving && <p role="status" className="mt-2 text-xs text-gray-500">Saving product order...</p>}
+                      </details>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </section>

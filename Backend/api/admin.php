@@ -40,6 +40,97 @@ if ($resource === 'categories' && $method === 'GET') {
     send_json(['data' => $categories]);
 }
 
+if ($resource === 'category-order' && $method === 'PATCH') {
+    $body = read_json_body();
+    $ids = $body['ids'] ?? null;
+    if (!is_array($ids) || !array_is_list($ids)) {
+        send_json(['error' => 'The category order is invalid.'], 422);
+    }
+    foreach ($ids as $id) {
+        if (!is_int($id) || $id < 1) {
+            send_json(['error' => 'The category order is invalid.'], 422);
+        }
+    }
+    if (count($ids) !== count(array_unique($ids))) {
+        send_json(['error' => 'The category order is invalid.'], 422);
+    }
+    $storedIds = array_map(
+        'intval',
+        $pdo->query('SELECT id FROM product_categories ORDER BY sort_order, name')->fetchAll(PDO::FETCH_COLUMN)
+    );
+    $providedIds = $ids;
+    sort($storedIds);
+    sort($providedIds);
+    if ($storedIds !== $providedIds) {
+        send_json(['error' => 'Refresh categories and try again.'], 409);
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $statement = $pdo->prepare('UPDATE product_categories SET sort_order = :sort_order WHERE id = :id');
+        foreach ($ids as $index => $id) {
+            $statement->execute(['sort_order' => $index + 1, 'id' => $id]);
+        }
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $exception;
+    }
+    send_json(['data' => ['updated' => true]]);
+}
+
+if ($resource === 'product-order' && $method === 'PATCH') {
+    $body = read_json_body();
+    $categoryId = filter_var($body['categoryId'] ?? null, FILTER_VALIDATE_INT);
+    $ids = $body['ids'] ?? null;
+    if (
+        $categoryId === false || $categoryId < 1
+        || !is_array($ids) || !array_is_list($ids)
+    ) {
+        send_json(['error' => 'The product order is invalid.'], 422);
+    }
+    foreach ($ids as $id) {
+        if (!is_int($id) || $id < 1) {
+            send_json(['error' => 'The product order is invalid.'], 422);
+        }
+    }
+    if (count($ids) !== count(array_unique($ids))) {
+        send_json(['error' => 'The product order is invalid.'], 422);
+    }
+    $categoryStatement = $pdo->prepare('SELECT name FROM product_categories WHERE id = :id');
+    $categoryStatement->execute(['id' => $categoryId]);
+    $categoryName = $categoryStatement->fetchColumn();
+    if (!is_string($categoryName)) {
+        send_json(['error' => 'Category not found.'], 404);
+    }
+    $productStatement = $pdo->prepare('SELECT id FROM products WHERE category = :category');
+    $productStatement->execute(['category' => $categoryName]);
+    $storedIds = array_map('intval', $productStatement->fetchAll(PDO::FETCH_COLUMN));
+    $providedIds = $ids;
+    sort($storedIds);
+    sort($providedIds);
+    if ($storedIds !== $providedIds) {
+        send_json(['error' => 'Refresh products in this category and try again.'], 409);
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $statement = $pdo->prepare('UPDATE products SET sort_order = :sort_order WHERE id = :id');
+        foreach ($ids as $index => $id) {
+            $statement->execute(['sort_order' => $index + 1, 'id' => $id]);
+        }
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $exception;
+    }
+    send_json(['data' => ['updated' => true]]);
+}
+
 if ($resource === 'categories' && $method === 'POST') {
     $body = read_json_body();
     $name = required_string($body, 'name', 100);
@@ -421,6 +512,7 @@ function replace_product_ingredients(PDO $pdo, int $productId, array $ingredient
 if ($resource === 'products' && $method === 'GET') {
     $statement = $pdo->query(
         'SELECT p.id, p.name, p.category, p.slug, p.price,
+                p.sort_order AS sortOrder,
                 p.old_price AS oldPrice, p.rating, p.reviews, p.image,
                 p.description, p.tag, p.is_active AS isActive,
                 p.brand, p.short_description, p.dosage_form, p.pack_size,
@@ -457,6 +549,7 @@ if ($resource === 'products' && $method === 'GET') {
     }
     foreach ($products as &$product) {
         $product['id'] = (int) $product['id'];
+        $product['sortOrder'] = (int) $product['sortOrder'];
         $product['price'] = (int) $product['price'];
         $product['oldPrice'] = (int) $product['oldPrice'];
         $product['rating'] = (float) $product['rating'];
@@ -494,14 +587,19 @@ if ($resource === 'products' && $method === 'POST') {
 
     try {
         $pdo->beginTransaction();
+        $sortOrderStatement = $pdo->prepare(
+            'SELECT COALESCE(MAX(sort_order), 0) + 1 FROM products WHERE category = :category'
+        );
+        $sortOrderStatement->execute(['category' => $product['category']]);
+        $sortOrder = (int) $sortOrderStatement->fetchColumn();
         $statement = $pdo->prepare(
             'INSERT INTO products
-             (name, category, slug, price, old_price, rating, reviews, image, description, tag, is_active,
+             (name, category, slug, sort_order, price, old_price, rating, reviews, image, description, tag, is_active,
               brand, short_description, dosage_form, pack_size, key_benefits, ingredients, how_to_use,
               safety_information, storage_instructions, suitable_for, product_type, manufacturer,
               country_of_origin, shelf_life, meta_title, meta_description, license_number)
              VALUES
-              (:name, :category, :slug, :price, :old_price, :rating, :reviews, :image, :description, :tag, 1,
+              (:name, :category, :slug, :sort_order, :price, :old_price, :rating, :reviews, :image, :description, :tag, 1,
                :brand, :short_description, :dosage_form, :pack_size, :key_benefits, :ingredients, :how_to_use,
                :safety_information, :storage_instructions, :suitable_for, :product_type, :manufacturer,
                :country_of_origin, :shelf_life, :meta_title, :meta_description, :license_number)'
@@ -510,6 +608,7 @@ if ($resource === 'products' && $method === 'POST') {
             'name' => $product['name'],
             'category' => $product['category'],
             'slug' => $product['slug'],
+            'sort_order' => $sortOrder,
             'price' => $product['price'],
             'old_price' => $product['oldPrice'],
             'rating' => $product['rating'],
@@ -591,6 +690,20 @@ if ($resource === 'products' && $method === 'PATCH') {
             send_json(['error' => 'Choose an active product category.'], 422);
         }
         $product['slug'] = $categorySlug;
+        $placementStatement = $pdo->prepare('SELECT category, sort_order FROM products WHERE id = :id');
+        $placementStatement->execute(['id' => $id]);
+        $currentPlacement = $placementStatement->fetch();
+        if (!$currentPlacement) {
+            send_json(['error' => 'Product not found.'], 404);
+        }
+        $sortOrder = (int) $currentPlacement['sort_order'];
+        if ($currentPlacement['category'] !== $product['category']) {
+            $sortOrderStatement = $pdo->prepare(
+                'SELECT COALESCE(MAX(sort_order), 0) + 1 FROM products WHERE category = :category'
+            );
+            $sortOrderStatement->execute(['category' => $product['category']]);
+            $sortOrder = (int) $sortOrderStatement->fetchColumn();
+        }
         $imagePaths = store_product_image_uploads();
         if ($hasUploads && $imagePaths === []) {
             send_json(['error' => 'Upload at least one product image.'], 422);
@@ -605,6 +718,7 @@ if ($resource === 'products' && $method === 'PATCH') {
             $pdo->beginTransaction();
             $statement = $pdo->prepare(
                 'UPDATE products SET name = :name, category = :category, slug = :slug,
+                 sort_order = :sort_order,
                  price = :price, old_price = :old_price, rating = :rating,
                  description = :description, tag = :tag, brand = :brand,
                  short_description = :short_description, dosage_form = :dosage_form,
@@ -621,6 +735,7 @@ if ($resource === 'products' && $method === 'PATCH') {
                 'name' => $product['name'],
                 'category' => $product['category'],
                 'slug' => $product['slug'],
+                'sort_order' => $sortOrder,
                 'price' => $product['price'],
                 'old_price' => $product['oldPrice'],
                 'rating' => $product['rating'],

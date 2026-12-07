@@ -77,9 +77,6 @@ export default function Login() {
             ? "Create an account with your mobile number and a password."
             : "Enter your registered mobile number and password."}
         </p>
-        <p className="mt-4 rounded-xl border border-[#e8e0c8] bg-[#fffefa] p-3 text-xs leading-5 text-[#555d53]">
-          No SMS is sent; your mobile number is used as your sign-in name and is not independently verified. Only orders placed while signed in appear here.
-        </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {isRegistering && (

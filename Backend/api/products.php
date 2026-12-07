@@ -73,6 +73,7 @@ if ($id !== null) {
 }
 
 $sql = 'SELECT products.id, products.name, products.category, products.slug,
+               products.sort_order,
                products.price, products.old_price AS oldPrice,
                product_categories.slug AS categorySlug,
                COALESCE((SELECT ROUND(AVG(pr.rating), 2)
@@ -91,13 +92,14 @@ if ($category !== '') {
     $params['category'] = $category;
 }
 
-$sql .= ' ORDER BY products.id';
+$sql .= ' ORDER BY product_categories.sort_order, products.sort_order, products.id';
 $statement = $pdo->prepare($sql);
 $statement->execute($params);
 $products = load_product_images($pdo, $statement->fetchAll());
 
 foreach ($products as &$product) {
     $product['id'] = (int) $product['id'];
+    $product['sort_order'] = (int) $product['sort_order'];
     $product['price'] = (int) $product['price'];
     $product['oldPrice'] = (int) $product['oldPrice'];
     $product['rating'] = (float) $product['rating'];
